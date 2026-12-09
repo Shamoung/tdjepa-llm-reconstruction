@@ -1,0 +1,252 @@
+% Part 2 (paper-only LLM reconstruction) -- drop into the main deck.
+% Figures: results/slides/curve_dmc.pdf, results/slides/curve_ogbench.pdf
+% (adjust the \includegraphics paths, or set \graphicspath, if the deck lives elsewhere)
+
+\begin{frame}
+\begin{columns}
+\column{37em}
+\vspace{1cm}
+\Huge{\centerline{\usebeamercolor[fg]{title}Part 2: LLM Reproduction}}
+\end{columns}
+\end{frame}
+
+% ------------------------------------------------------------------ paper: background
+\begin{frame}{Background and Related Work}
+\small
+\begin{itemize}
+  \item \textbf{Zero-shot unsupervised RL:} pre-train on offline, reward-free transitions; at test time, solve \emph{any} reward with no further learning or planning
+  \begin{itemize}
+    \item \textbf{Successor features:} for rewards $r(s) = \psi(s)^\top z$,\; $Q^{\pi}_r(s,a) = F^{\pi}_\psi(s,a)^\top z$
+    \item Learn policies $\pi_z$ and $F(s,a;z)$ for all $z$; given a reward, regress $z_r$ and run $\pi_{z_r}$
+    \item Methods: FB, HILP, PSM, RLDP; they differ mainly in how the task encoder $\psi$ is trained
+  \end{itemize}
+  \vspace{0.15cm}
+  \item \textbf{Latent-predictive (JEPA) representations:} learn an encoder $\phi$ and a predictor $T$ with
+  $T(\phi(s)) \approx \phi(s')$, with no reward and no reconstruction (SPR, BYOL-type methods)
+  \begin{itemize}
+    \item So far mostly an \emph{auxiliary} loss, and typically one-step, single-policy, or on-policy (e.g.\ BYOL-$\gamma$)
+  \end{itemize}
+  \vspace{0.15cm}
+  \item \textbf{Gap TD-JEPA fills:} latent prediction that is \emph{multi-step}, \emph{policy-conditioned} and \emph{off-policy}, used as the \emph{core} objective of zero-shot RL
+\end{itemize}
+\end{frame}
+
+% ------------------------------------------------------------------ paper: method
+\begin{frame}{Method: TD-JEPA}
+\small
+\textbf{Four components:} state encoder $\phi$, task encoder $\psi$, predictors $T_\phi$, $T_\psi$, and latent policies $\pi_z(\phi(s))$
+
+\vspace{0.15cm}
+\begin{itemize}
+  \item \textbf{TD latent-prediction loss} (off-policy, from transitions $(s,a,s')$, with $a' \sim \pi_z(s')$):
+  \[
+  \mathcal{L}_{\text{TD-JEPA}} = \big\| T_\phi(\phi(s),a,z) - \overline{\psi}(s') - \gamma\, \overline{T}_\phi(\overline{\phi}(s'),a',z) \big\|^2
+  \]
+  The symmetric loss trains $\psi$, $T_\psi$ to predict $\phi$. Bars denote EMA target networks.
+  \item \textbf{Key result:} $T_\phi(\phi(s),a,z) \approx$ successor features of $\psi$ under $\pi_z$, so $Q_z(s,a) \approx T_\phi(\phi(s),a,z)^\top z$
+  \item \textbf{Policy:} $\pi_z = \arg\max_a T_\phi(\phi(s),a,z)^\top z$, trained for all $z$
+  \item \textbf{Orthonormality regulariser} on $\phi$, $\psi$ prevents collapse
+  \item \textbf{Zero-shot inference:} $z_r = \mathbb{E}[\psi\psi^\top]^{-1}\, \mathbb{E}[\psi(s)\, r(s)]$, then act with $\pi_{z_r}$
+\end{itemize}
+
+\vspace{0.1cm}
+{\footnotesize Theory: no collapse with suitable initialisation; low-rank factorisation of successor measures.
+Paper: matches or beats FB, HILP, etc.\ on 13 ExoRL/OGBench datasets, especially from pixels.}
+\end{frame}
+
+% ------------------------------------------------------------------ intro
+\begin{frame}{The LLM Implementation}
+\begin{itemize}
+  \item \textbf{Setup:} Claude Code (Claude Opus) implements TD-JEPA from \textbf{the paper PDF only}
+  \begin{itemize}
+    \item No internet, no official repository
+    \item Later: internet allowed for datasets and Python packages only
+  \end{itemize}
+  \vspace{0.2cm}
+  \item \textbf{Output:} $\sim$1000 lines of PyTorch
+  \begin{itemize}
+    \item Encoders $\phi$, $\psi$; twin predictors $T_\phi$, $T_\psi$; actor
+    \item TD-JEPA losses, orthonormality regulariser, EMA targets, zero-shot $z$ inference
+    \item OGBench: flow-BC + one-step actor (FQL-style offline correction)
+  \end{itemize}
+  \vspace{0.2cm}
+  \item \textbf{Every gap the paper leaves} is flagged in the code; 23 ambiguities logged
+  \vspace{0.2cm}
+  \item \textbf{The LLM also ran everything:} data checks, Slurm jobs, debugging, aggregation
+\end{itemize}
+\end{frame}
+
+% ------------------------------------------------------------------ prompts
+\begin{frame}{Summary of the Prompts}
+\small
+\begin{enumerate}
+  \item \textbf{Task:} ``Implement TD-JEPA based only on the description in the paper \dots\ You are not allowed to use the internet or clone the official repo.'' (paper + proposal attached)
+  \item \textbf{Setup:} allowed to download the datasets and install missing Python packages
+  \item \textbf{Cluster:} pick the Slurm account with the highest priority
+  \item \textbf{Results:} aggregate, save to a Markdown file, compare with the paper
+  \item \textbf{Follow-up:} resume OGBench, run a small hyperparameter sweep
+  \item \textbf{Debugging:} jobs killed by the cluster (``How can we solve it?''); restart from scratch
+  \item \textbf{Diagnosis:} propose experiments to match the paper on DMC walker; run two of them
+\end{enumerate}
+
+\vspace{0.2cm}
+{\footnotesize $\sim$15 short prompts in total. No code was written by hand; the human only gave high-level direction.}
+\end{frame}
+
+% ------------------------------------------------------------------ hyperparameters
+\begin{frame}{Hyperparameters (Paper Tab.~4)}
+\centering
+\small
+\begin{tabular}{lcc}
+\hline
+ & \textbf{DMC walker} & \textbf{OGBench antmaze-mn} \\
+\hline
+Gradient steps & 2M & 1M \\
+Batch size & 1024 & 256 \\
+Learning rate (all nets) & $10^{-4}$ & $10^{-4}$ \\
+Discount $\gamma$ & 0.98 & 0.99 \\
+EMA rate $\tau$ & 0.001 & 0.005 \\
+Orthonormality coef.\ $\lambda$ & 1 & 1 \\
+$P(z \text{ from goal state})$ & 0.5 & 0.5 \\
+\hline
+$\phi$: hidden layers $\times$ width, output dim & $0 \times 256$, 256 & $4 \times 512$, 256 \\
+$\psi$: hidden layers $\times$ width, output dim & $2 \times 256$, 50 & $4 \times 512$, 50 \\
+Predictors $T_\phi$, $T_\psi$ & $3 \times 1024$ & $4 \times 512$ \\
+Actor & $3 \times 256$ & $4 \times 512$ \\
+Offline correction (flow BC, $\alpha$) & -- & yes, 0.3 \\
+\hline
+\end{tabular}
+
+\vspace{0.2cm}
+{\footnotesize Adam optimiser; actor std 0.2. Evaluation: 20 episodes/task (DMC), 10 (OGBench).}
+\end{frame}
+
+% ------------------------------------------------------------------ headline
+\begin{frame}{Results: Headline}
+\centering
+\begin{tabular}{lcc}
+\hline
+ & \textbf{Ours} (3 seeds) & \textbf{Paper} \\
+\hline
+DMC walker (return) & $611.9 \pm 43.6$ & $785.2 \pm 6.7$ \\
+OGBench antmaze-mn (success \%) & $78.7 \pm 5.7$ & $70.4 \pm 3.7$ \\
+\hline
+\end{tabular}
+
+\vspace{0.5cm}
+\begin{itemize}
+  \item \textbf{OGBench:} reproduced \textcolor{green!50!black}{\checkmark}
+  \item \textbf{DMC walker:} $\sim$170 points below the paper \textcolor{red}{$\times$}
+\end{itemize}
+
+\vspace{0.4cm}
+{\footnotesize State-based, full paper budget. $\pm$ = standard error over seeds.\\
+95\% bootstrap CI: DMC $[555,\ 698]$, OGBench $[72,\ 90]$.}
+\end{frame}
+
+% ------------------------------------------------------------------ curves
+\begin{frame}{Results: OGBench antmaze-medium-navigate}
+\centering
+\includegraphics[width=0.8\textwidth]{results/slides/curve_ogbench.pdf}
+
+{\small 1M steps, batch 256. Ours: $78.7 \pm 5.7\%$ \quad Paper: $70.4 \pm 3.7\%$}
+\end{frame}
+
+\begin{frame}{Results: DMC walker}
+\centering
+\includegraphics[width=0.8\textwidth]{results/slides/curve_dmc.pdf}
+
+{\small 2M steps, batch 1024. Ours: $611.9 \pm 43.6$ \quad Paper: $785.2 \pm 6.7$}
+\end{frame}
+
+% ------------------------------------------------------------------ DMC detail
+\begin{frame}{Results: DMC walker per task}
+\centering
+\begin{tabular}{lccccc}
+\hline
+ & stand & walk & run & flip & \textbf{avg} \\
+\hline
+Ours & 884 & 711 & 317 & 536 & \textbf{612} \\
+Paper & -- & -- & -- & -- & \textbf{785} \\
+\hline
+\end{tabular}
+
+\vspace{0.5cm}
+\begin{itemize}
+  \item The paper reports only the average.
+  \item Below every method in the paper's Tab.~1 (lowest: 724).
+\end{itemize}
+\end{frame}
+
+% ------------------------------------------------------------------ grid
+\begin{frame}{Results: DMC Hyperparameter Grid}
+\centering
+\begin{tabular}{lccc}
+\hline
+ & $\lambda = 0.01$ & $\lambda = 0.1$ & $\lambda = 1$ \\
+\hline
+lr$_\psi = 10^{-4}$ & $606.7 \pm 20.5$ & $593.0 \pm 39.2$ & $611.9 \pm 43.6$ \\
+lr$_\psi = 10^{-5}$ & not run & not run & $\mathbf{613.4 \pm 12.7}$ \\
+\hline
+\end{tabular}
+
+\vspace{0.5cm}
+\begin{itemize}
+  \item The paper's grid; it does not report which cell it picked
+  \item 4 of 6 cells, 3 seeds each, 2M steps
+  \item All cells score 593--613, within each other's error bars
+  \item Lower lr$_\psi$ mainly reduces the variance across seeds
+\end{itemize}
+\vspace{0.2cm}
+\centering
+Paper: $785.2 \pm 6.7$
+\end{frame}
+
+% ------------------------------------------------------------------ what we tried
+\begin{frame}{Closing the DMC gap: What we tried}
+\begin{itemize}
+  \item \textbf{Hyperparameter grid} ($\lambda$, lr$_\psi$): all cells score 593--613
+  \vspace{0.2cm}
+  \item \textbf{Test-time choices} (re-evaluating the trained models)
+  \begin{itemize}
+    \item $10\times$ more inference states, or a stochastic actor: changes the score by $<$10 points
+    \item Removing the projection of $z$: drops the score to $\sim$220
+  \end{itemize}
+  \vspace{0.2cm}
+  \item \textbf{TD-loss reduction:} averaging instead of summing (paper's Listing~1 vs.\ Alg.~1)
+  \begin{itemize}
+    \item No improvement
+  \end{itemize}
+\end{itemize}
+
+\vspace{0.3cm}
+\centering
+$\Rightarrow$ \textbf{None of these close the gap}
+\end{frame}
+
+% ------------------------------------------------------------------ discussion
+\begin{frame}{Discussion}
+\begin{itemize}
+  \item \textbf{The core method works:} the same losses reproduce OGBench.
+  \vspace{0.2cm}
+  \item \textbf{The DMC gap is likely in under-specified details}, e.g.
+  \begin{itemize}
+    \item which ExoRL dataset
+    \item the flip reward
+    \item actor noise
+    \item how embeddings are combined
+  \end{itemize}
+  \vspace{0.2cm}
+  \item \textbf{The paper alone was not enough:} the LLM had to fill 23 ambiguities, and some matter a lot.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Discussion: Practical lessons}
+\begin{itemize}
+  \item \textbf{Compute:} $\sim$150 A100-hours in total.
+  \vspace{0.2cm}
+  \item \textbf{Cluster friction:} a minimum GPU-power policy killed OGBench runs, so we packed 3 seeds on one GPU.
+  \vspace{0.2cm}
+  \item \textbf{Throughput:} DMC matched the paper's speed; OGBench was $\sim$3.5$\times$ slower.
+\end{itemize}
+\end{frame}
